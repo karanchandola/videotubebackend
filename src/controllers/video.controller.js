@@ -5,6 +5,9 @@ import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asynchandler.js";
 import { deleteFileFromCloudinary, uploadFileOnCloudinary } from "../utils/coudinary.js";
 import { View } from "../models/views.model.js";
+import { Like } from "../models/likes.models.js";
+import Jwt from "jsonwebtoken";
+import { User } from "../models/user.models.js";
 
 
 const uploadVideo = asyncHandler(async (req, res) => {
@@ -117,6 +120,14 @@ const getVideoById = asyncHandler(async (req, res) => {
         throw new Error("Video ID is required");
     }
 
+    const accessToken = req.headers.authorization?.split(" ")[1]; // Extract the token from the Authorization header
+
+    const decodedToken = accessToken ? Jwt.verify(accessToken, process.env.ACCESS_TOKEN_SECRET) : null;
+
+    const user = decodedToken ? await User.findById(decodedToken._id).select("_id") : null;
+
+    console.log("User from token:", user);
+
     const video = await Video.aggregate([
         {
             $match: { _id: new mongoose.Types.ObjectId(videoId) }
@@ -132,8 +143,16 @@ const getVideoById = asyncHandler(async (req, res) => {
                         $lookup: {
                             from: "subscriptions",
                             localField: "_id",
-                            foreignField: "subscriber",
+                            foreignField: "channel",
                             as: "subscribers",
+                        }
+                    },
+                    {
+                        $addFields: {
+                            subscribersCount: { $size: "$subscribers" },
+                            isSubscribed: user?._id
+                                ? { $in: [user._id, "$subscribers.subscriber"] }
+                                : false
                         }
                     },
                     {
@@ -141,6 +160,8 @@ const getVideoById = asyncHandler(async (req, res) => {
                             _id: 1,
                             username: 1,
                             avatar: 1,
+                            subscribersCount: 1,
+                            isSubscribed: 1
                         }
                     }
                 ]
@@ -149,14 +170,23 @@ const getVideoById = asyncHandler(async (req, res) => {
         {
             $addFields: {
                 owner: { $first: "$ownerDetails" },
-                subscribersCount: { $size: "$ownerDetails.subscribers" },
-                isSubscribed: {
-                    $cond: {
-                        if: { $in: [req.user?._id, "$subscribers.subscriber"] },
-                        then: true,
-                        else: false
-                    }
-                }
+                subscribersCount: { $first: "$ownerDetails.subscribersCount" },
+                isSubscribed: { $first: "$ownerDetails.isSubscribed" }
+            }
+        },
+        {
+            $project: {
+                _id: 1,
+                title: 1,
+                description: 1,
+                duration: 1,
+                thumbnail: 1,
+                videoFile: 1,
+                owner: 1,
+                subscribersCount: 1,
+                isSubscribed: 1,
+                views: 1,
+                isPublic: 1,
             }
         }
     ])
@@ -173,12 +203,20 @@ const getVideoById = asyncHandler(async (req, res) => {
         throw new Error("You are not authorized to view this video");
     } // this cond. is to check if the video is private and the user is not the owner of the video, then throw an error
 
+
+    const hasLiked = req.user?._id
+        ? await Like.exists({ likeBy: req.user._id, targetId: videoId })
+        : false;
+
     res.status(200).json(
-        new ApiResponse(200, "Video fetched successfully", video[0])
+        new ApiResponse(200, "Video fetched successfully", {
+            video: video[0],
+            hasLiked: !!hasLiked
+        })
     );
 })
 
-// here we are getting video for any user based on their id
+// here we are getting video for any user based on their channel id
 const getVideosByChannelId = asyncHandler(async (req, res) => {
     const { channelId } = req.params;
     const limit = parseInt(req.query?.limit) || 10; // default limit is 10
@@ -315,7 +353,7 @@ const increaseViewsByOne = asyncHandler(async (req, res) => {
     )
 })
 
-const togglePublic = asyncHandler(async (req, res) => {
+const togglePublicStatus = asyncHandler(async (req, res) => {
     const { videoId } = req.params;
 
     const video = await Video.findById(videoId);
@@ -338,6 +376,50 @@ const togglePublic = asyncHandler(async (req, res) => {
     )
 })
 
+const updateVideoDetails = asyncHandler(async (req, res) => {
+    const { videoId } = req.params;
+    const { title, description, isPublic } = req.body;
+
+    const thumbnailLocalPath = req.files?.thumbnail?.[0]?.path || null;
+
+    const video = await Video.findById(videoId);
+
+    if (!video) {
+        res.status(404);
+        throw new Error("Video not found");
+    }
+
+    if (video.owner.toString() !== req.user?._id.toString()) {
+        res.status(403);
+        throw new Error("You are not authorized to update this video");
+    }
+
+    video.title = title || video.title;
+    video.description = description || video.description;
+    video.isPublic = isPublic !== undefined ? isPublic : video.isPublic;
+
+    if(thumbnailLocalPath) {
+        const isThumbnailUploaded = await uploadFileOnCloudinary(thumbnailLocalPath);
+
+        if (!isThumbnailUploaded || !isThumbnailUploaded.secure_url) {
+            res.status(500);
+            throw new Error("Thumbnail upload failed");
+        }
+
+        const thumbnailCloudinaryId = video.thumbnail.split("/").pop().split(".")[0]; // extract the public_id from the thumbnail URL of the existing video
+
+        await deleteFileFromCloudinary(thumbnailCloudinaryId); // delete the existing thumbnail from cloudinary
+
+        video.thumbnail = isThumbnailUploaded.secure_url; // update the thumbnail URL in the video document
+    }
+
+    await video.save();
+
+    return res.status(200).json(
+        new ApiResponse(200, "Video details updated successfully", { video })
+    )
+})
+
 export {
     uploadVideo,
     getVideoById,
@@ -346,5 +428,6 @@ export {
     deleteVideo,
     getVideosByOwner,
     increaseViewsByOne,
-    togglePublic,
+    togglePublicStatus,
+    updateVideoDetails
 }

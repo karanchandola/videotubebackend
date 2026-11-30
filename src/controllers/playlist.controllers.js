@@ -171,7 +171,6 @@ const getVideosFromPlaylist = asyncHandler(async (req, res) => {
 
     const playlist = await Playlist.findOne({
         _id: playlistId,
-        owner: req.user?._id,
     }).populate("videos");
 
     console.log("Retrieved playlist:", playlist); // Debugging line

@@ -10,7 +10,7 @@ import { OTP } from "../models/otp.models.js";
 import mongoose from "mongoose";
 
 
-const generateAccessandRefreshTokens = async (userId) => {
+const generateAccessandRefreshTokens = async (userId) => {  
     try {
         const user = await User.findById(userId);
         if (!user) {
@@ -128,6 +128,7 @@ const loginUser = asyncHandler(async (req, res) => {
 
     if (!user) {
         throw new ApiError(404, "User not found", ["username", "email"]);
+
     }
 
     const isPasswordCorrect = await user.isPasswordCorrect(password); // in this we are passing the password from req.body and comparing it with the this.password which is the hashed password stored in the database
@@ -150,10 +151,12 @@ const loginUser = asyncHandler(async (req, res) => {
         maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     }
 
+    console.log("user logged in successfully", loggedInUser);
     return res
         .status(200)
         .cookie("accessToken", accessToken, cookieOptions)
         .cookie("refreshToken", refreshToken, cookieOptions)
+        .header("Authorization", `Bearer ${accessToken}`)
         .json(
             new ApiResponse(200, "User logged in successfully", { user: loggedInUser, accessToken, refreshToken })
         )

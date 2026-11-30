@@ -24,6 +24,7 @@ export const verifyJWT = asyncHandler(async (req, _, next) => {
         req.user = user; // attach the user object to the request for further use in the route handlers
         next();
     } catch (error) {
-        throw new ApiError(401, "Unauthorized", ["Invalid or expired token"]);
+        console.error("Error in verifyJWT middleware:", error);
+        throw new ApiError(401, "Unauthorized", ["Invalid or expired token", error?.message || ""]);
     }
 })
