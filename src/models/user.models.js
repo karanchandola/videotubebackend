@@ -23,11 +23,12 @@ const userSchema = new mongoose.Schema({
         type: String,
         required: true,
         lowercase: true,
+        trim: true,
     },
     lastName: {
         type: String,
-        required: true,
         lowercase: true,
+        trim: true,
     },
     password: {
         type: String,

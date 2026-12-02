@@ -20,12 +20,12 @@ router.route("/login").post( loginUser );
 
 // secured routes
 
-router.route("/verificationOTP").post(
+router.route("/sendVerficationEmail").post(
     verifyJWT,
     sendVerificationEmail,
 )
 
-router.route("/verifyUser").post(
+router.route("/verify").post(
     verifyJWT,
     verifyUser,
 )
@@ -61,7 +61,7 @@ router.route("/updateCoverImage").post(
     updateUserCoverImage,
 )
 
-router.route("/resetPasswordOTP").post(
+router.route("/sendresetPasswordEmail").post(
     resetPasswordEmail,
 )
 

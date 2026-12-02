@@ -10,33 +10,37 @@ import { OTP } from "../models/otp.models.js";
 import mongoose from "mongoose";
 
 
-const generateAccessandRefreshTokens = async (userId) => {  
-    try {
-        const user = await User.findById(userId);
-        if (!user) {
-            throw new ApiError(404, "User not found", ["userId"]);
-        }
-
-        const accessToken = user.generateAccessToken();
-        const refreshToken = user.generateRefreshToken();
-
-        user.refreshToken = refreshToken;
-        await user.save();
-
-        return { accessToken, refreshToken };
-
-    } catch (error) {
-        throw new ApiError(500, "Failed to generate access and refresh tokens", ["userId"]);
+const generateAccessandRefreshTokens = async (userId) => {
+    const user = await User.findById(userId);
+    if (!user) {
+        throw new ApiError(404, "User not found", ["userId"]);
     }
+
+    const accessToken = user.generateAccessToken();
+    const refreshToken = user.generateRefreshToken();
+    const updateResult = await User.updateOne(
+        { _id: userId },
+        { $set: { refreshToken } }
+    );
+
+    if (updateResult.matchedCount === 0) {
+        throw new ApiError(404, "User not found", ["userId"]);
+    }
+
+    return { accessToken, refreshToken };
 }
 
 const registerUser = asyncHandler(async (req, res) => {
     // console.log("req.body", req.body);
 
-    const { username, email, fullName, password } = req.body;
+    const { username, email, firstName, lastName, password } = req.body;
 
-    if ([username, email, fullName, password].some(field => field?.trim() === "")) {
-        throw new ApiError(400, "All fields are required", ["username", "email", "fullName", "password"]);
+    if ([email, firstName, lastName, password].some(field => field?.trim() === "")) {
+        throw new ApiError(400, "All fields are required", ["email", "firstName", "lastName", "password"]);
+    }
+
+    if(!username || username?.trim() === ""){
+        username = email.split("@")[0]; // Generate username from email if not provided
     }
 
     const userExists = await User.findOne({
@@ -81,7 +85,8 @@ const registerUser = asyncHandler(async (req, res) => {
     const newUser = await User.create({
         username: username.toLowerCase().trim(),
         email,
-        fullName,
+        firstName,
+        lastName,
         password,
         avatar: req.body?.avatar || "",
         coverImage: req.body?.coverImage || "https://res.cloudinary.com/dxjv0qg1k/image/upload/v1696351875/default-cover-image_ow7y6r.png",
@@ -111,8 +116,6 @@ const loginUser = asyncHandler(async (req, res) => {
         4. if pass correct : then generate tokens.
         5. send response in secure cookies.
     */
-    console.log("req.body", req.body);
-
     const { username, email, password } = req.body;
 
     // here we are using username or email for login, like optional methods login using username or email
@@ -151,7 +154,6 @@ const loginUser = asyncHandler(async (req, res) => {
         maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     }
 
-    console.log("user logged in successfully", loggedInUser);
     return res
         .status(200)
         .cookie("accessToken", accessToken, cookieOptions)
@@ -160,7 +162,6 @@ const loginUser = asyncHandler(async (req, res) => {
         .json(
             new ApiResponse(200, "User logged in successfully", { user: loggedInUser, accessToken, refreshToken })
         )
-
 })
 
 const logoutUser = asyncHandler(async (req, res) => {

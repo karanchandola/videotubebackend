@@ -47,7 +47,7 @@ const sendEmail = async(to, subject, text) => {
 // we can use same fucntion for sending verfication email, and also for resend otp 
 const sendVerificationEmail = asyncHandler(async (req, res) => {
     try {
-        const { email } = req.body;
+        const email = req.user?.email; // Get email from req.user because we are verifying user using JWT (and if user has only registers we are marking it as logged-in user and sending verification email), here we are not taking email from req.body because it can be manipulated by user, so we are taking it from JWT token which is verified and secure.
 
         if (!email) {
             throw new ApiError(400, "Email is required", ["email"]);
@@ -87,7 +87,9 @@ const sendVerificationEmail = asyncHandler(async (req, res) => {
 
 const verifyUser = asyncHandler(async (req, res) => {
     try {
-        const { email, otp } = req.body;
+        const {otp } = req.body;
+
+        const email = req.user?.email; // Get email from req.user because we are verifying user using JWT (and if user has only registers we are marking it as logged-in user and sending verification email), here we are not taking email from req.body because it can be manipulated by user, so we are taking it from JWT token which is verified and secure.
 
         if(!email) {
             throw new ApiError(400, "Email is required", ["email"]);
