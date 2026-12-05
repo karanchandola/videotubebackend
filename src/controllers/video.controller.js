@@ -267,14 +267,20 @@ const getVideosByOwner = asyncHandler(async (req, res) => {
 
 // here we are using cursur based pagination to fetch videos, so that we can fetch videos in chunks and not all at once, which will be helpful in case of large number of videos
 const getVideos = asyncHandler(async (req, res) => {
-    const limit = parseInt(req.query?.limit) || 10; // default limit is 10
-    const { lastId } = req.query; // here if lastId is provided, then we will fetch videos which are less than lastId, else we will fetch videos from the beginning within limit.
+    const limit = parseInt(req.query?.limit) || 10; 
+    const { lastId } = req.query; 
 
-    const query = lastId ? { _id: { $lt: lastId } } : {};
+    const query = lastId ? { _id: { $lt: new mongoose.Types.ObjectId(lastId) } } : {};
 
     const videos = await Video.aggregate([
         {
             $match: query
+        },
+        {
+            $sort: { _id: -1 } 
+        },
+        {
+            $limit: limit + 1 
         },
         {
             $lookup: {
@@ -305,25 +311,36 @@ const getVideos = asyncHandler(async (req, res) => {
                 createdAt: 1,
                 videoFile: 1,
                 owner: 1,
-            } // here we are not taking owner details in the response because we are already taking it in the previous step, so we don't need to take it again
+            }
         }
-    ]).
-        limit(limit)
-        .sort({ _id: -1 });
+    ]);
 
-    console.log("Videos fetched successfully:", videos);
-
+    // 3. Handle empty state without throwing an error, returning an empty array and null for nextLastID
     if (!videos || videos.length === 0) {
-        res.status(404);
-        throw new Error("No videos found");
+        return res.status(200).json(
+            new ApiResponse(200, "No more videos found", { videos: [], nextLastID: null })
+        );
     }
 
-    const nextLastID = videos[videos.length - 1]._id; // get the last video id to be used as lastId in the next request
+    // 4. Determine if there is a next page based on "limit + 1" check
+    let hasNextPage = videos.length > limit;
+    let nextLastID = null;
+
+    if (hasNextPage) {
+        // Remove the extra 11th item so the frontend only receives the requested amount
+        videos.pop();
+        // The new cursor is the ID of the last item in our cleaned array
+        nextLastID = videos[videos.length - 1]._id;
+    } else {
+        // If we fetched <= limit, we are on the very last page!
+        nextLastID = null;
+    }
 
     res.status(200).json(
         new ApiResponse(200, "Videos fetched successfully", { videos, nextLastID })
     );
-})
+});
+
 
 const increaseViewsByOne = asyncHandler(async (req, res) => {
     const { videoId } = req.params;
