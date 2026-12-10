@@ -115,6 +115,8 @@ const deleteVideo = asyncHandler(async (req, res) => {
 const getVideoById = asyncHandler(async (req, res) => {
     const { videoId } = req.params;
 
+    console.log("Fetching video with ID:", videoId);
+
     if (!videoId) {
         res.status(400);
         throw new Error("Video ID is required");
