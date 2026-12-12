@@ -8,7 +8,9 @@ import crypto from "crypto";
 import { sendEmail } from "./userverification.controller.js";
 import { OTP } from "../models/otp.models.js";
 import mongoose from "mongoose";
+import Redis from "ioredis";
 
+const redis = new Redis();
 
 const generateAccessandRefreshTokens = async (userId) => {
     const user = await User.findById(userId);
@@ -39,7 +41,7 @@ const registerUser = asyncHandler(async (req, res) => {
         throw new ApiError(400, "All fields are required", ["email", "firstName", "lastName", "password"]);
     }
 
-    if(!username || username?.trim() === ""){
+    if (!username || username?.trim() === "") {
         username = email.split("@")[0]; // Generate username from email if not provided
     }
 
@@ -253,11 +255,22 @@ const resetPasswordUsingOldPassword = asyncHandler(async (req, res) => {
     )
 })
 
-const resetPasswordEmail = asyncHandler(async (req, res) => {
+const resetPasswordEmailGeneration = asyncHandler(async (req, res) => {
     const { email } = req.body;
 
     if (!email) {
         throw new ApiError(400, "Email is required", ["email"]);
+    }
+
+    // Rate limiting: Allow only one OTP request per minute per email
+
+    const rateLimitKey = `otp-limit:${email}`;
+    const isLimited = await redis.get(rateLimitKey);
+
+    if (isLimited) {
+        return res.status(429).json(
+            new ApiResponse(429, "Too many OTP requests. Please try again later.", { email })
+        );
     }
 
     const OTp = crypto.randomInt(100000, 1000000).toString(); // Generate a 6-digit OTP
@@ -267,21 +280,16 @@ const resetPasswordEmail = asyncHandler(async (req, res) => {
 
     const emailResponse = await sendEmail(email, subject, text);
 
-    console.log("otp : ", OTp);
-
     if (!emailResponse) {
         throw new ApiError(500, "Failed to send password reset email");
     }
 
-    const otpDocument = await OTP.findOneAndUpdate(
-        { email },
-        { otp: OTp, createdAt: new Date() },
-        { upsert: true, returnDocument: "after" }
-    )
+    const redisKey = `otp:${email}`;
 
-    if (!otpDocument) {
-        throw new ApiError(500, "Failed to create OTP document");
-    }
+    const hashedOTP = crypto.createHash("sha256").update(OTp).digest("hex"); // Hash the OTP before storing it in Redis
+
+    await redis.set(redisKey, hashedOTP, "EX", 300); // Store hashed OTP in Redis with a 5-minute expiration
+    await redis.set(rateLimitKey, "locked", "EX", 60); // Set rate limit key with a 1-minute expiration
 
     return res.status(200).json(
         new ApiResponse(200, "Password reset OTP sent successfully", { email })
@@ -295,19 +303,44 @@ const resetPasswordUsingOTP = asyncHandler(async (req, res) => {
         throw new ApiError(400, "Email, OTP and new password are required", ["email", "otp", "newPassword"]);
     }
 
-    const otpDocument = await OTP.findOne({ email: email });
+    const attemptsKey = `otp-attempts:${email}`;
+    const redisKey = `otp:${email}`;
+    const attempts = await redis.get(attemptsKey) || 0;
 
-    console.log("otpDocument", otpDocument);
-
-    if (!otpDocument) {
-        throw new ApiError(400, "Invalid OTP", ["otp"]);
+    if (attempts >= 5) {
+        await redis.del(redisKey); // Delete the OTP from Redis after 5 failed attempts
+        return res.status(429).json(
+            new ApiResponse(429, "Too many failed OTP attempts. Please try again later.", { email })
+        );
     }
 
-    if (otpDocument.otp !== otp.toString()) {
-        throw new ApiError(400, "Invalid OTP", ["otp"]);
+    const hashedOTP = await redis.get(redisKey);
+
+    if (!hashedOTP) {
+        return res.status(400).json(
+            new ApiResponse(400, "OTP has expired or is invalid. Please request a new OTP.", { email })
+        );
     }
 
-    const user = await User.findOne({ email: otpDocument.email });
+    const hashedInputOTP = crypto.createHash("sha256").update(otp).digest("hex");
+
+    if (hashedInputOTP !== hashedOTP) {
+        const newAttempts = await redis.incr(attemptsKey);
+
+        if (newAttempts === 1) {
+            await redis.expire(attemptsKey, 300); // Set expiration for attempts key to 5 minutes
+        }
+
+        const remainingAttempts = 5 - newAttempts;
+
+        return res.status(400).json(
+            new ApiResponse(400, `Invalid OTP. You have ${remainingAttempts} attempts left.`, { email })
+        );
+    }
+
+    await redis.del(redisKey); // Delete the OTP from Redis after successful verification
+
+    const user = await User.findOne({ email: email.toLowerCase() });
 
     console.log("user", user);
 
@@ -316,9 +349,7 @@ const resetPasswordUsingOTP = asyncHandler(async (req, res) => {
     }
 
     user.password = newPassword;
-    await user.save(); //here when we saving user data the pre save hook will be called and the password will be hashed before saving to the database
-
-    await otpDocument.deleteOne(); // Delete the OTP document after successful password reset
+    await user.save(); //here when user data is saving, the pre save hook will be called and the password will be hashed before saving to the database
 
     return res.status(200).json(
         new ApiResponse(200, "Password changed successfully", {})

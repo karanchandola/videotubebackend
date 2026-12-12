@@ -6,7 +6,9 @@ import { OTP } from "../models/otp.models.js";
 import { User } from "../models/user.models.js";
 import nodemailer from "nodemailer";
 import crypto from "crypto";
+import Redis from "ioredis";
 
+const redis = new Redis();
 
 // using this later for sending email, but for now we are using nodemailer
 // const sendEmail = async (to, subject, text) => {
@@ -24,16 +26,16 @@ import crypto from "crypto";
 
 
 const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASSWORD,
-  },
+    service: 'gmail',
+    auth: {
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_PASSWORD,
+    },
 });
 
-const sendEmail = async(to, subject, text) => {
+const sendEmail = async (to, subject, text) => {
     const mailOptions = {
-        from : process.env.EMAIL_USER,
+        from: process.env.EMAIL_USER,
         to: to,
         subject: subject,
         html: text,
@@ -53,6 +55,17 @@ const sendVerificationEmail = asyncHandler(async (req, res) => {
             throw new ApiError(400, "Email is required", ["email"]);
         }
 
+        // Rate limiting: Allow only one OTP request per minute per email
+
+        const rateLimitKey = `otp-limit:${email}`;
+        const isLimited = await redis.get(rateLimitKey);
+
+        if (isLimited) {
+            return res.status(429).json(
+                new ApiResponse(429, "Too many OTP requests. Please try again later.", { email })
+            );
+        }
+
         const OTp = crypto.randomInt(100000, 1000000).toString(); // Generate a 6-digit OTP
 
         const subject = "Email Verification";
@@ -66,15 +79,13 @@ const sendVerificationEmail = asyncHandler(async (req, res) => {
             throw new ApiError(500, "Failed to send verification email");
         }
 
-        const otpDocument = await OTP.findOneAndUpdate(
-            { email },
-            { otp: OTp, createdAt: new Date() },
-            { upsert: true, returnDocument: "after" }
-        );
+        const redisKey = `otp:${email}`;
 
-        if (!otpDocument) {
-            throw new ApiError(500, "Failed to create OTP document");
-        }
+        const hashedOTP = crypto.createHash("sha256").update(OTp).digest("hex"); // Hash the OTP before storing it in Redis
+
+        await redis.set(redisKey, hashedOTP, "EX", 300); // Store hashed OTP in Redis with a 5-minute expiration
+
+        await redis.set(rateLimitKey, "locked", "EX", 60); // Set rate limit key with a 1-minute expiration
 
         return res.status(200).json(
             new ApiResponse(200, "Verification email sent successfully", { email })
@@ -87,31 +98,60 @@ const sendVerificationEmail = asyncHandler(async (req, res) => {
 
 const verifyUser = asyncHandler(async (req, res) => {
     try {
-        const {otp } = req.body;
+        const { otp } = req.body;
 
         const email = req.user?.email; // Get email from req.user because we are verifying user using JWT (and if user has only registers we are marking it as logged-in user and sending verification email), here we are not taking email from req.body because it can be manipulated by user, so we are taking it from JWT token which is verified and secure.
 
-        if(!email) {
+        if (!email) {
             throw new ApiError(400, "Email is required", ["email"]);
         }
 
-        const otpDocument = await OTP.findOne({ email });
+        const attemptsKey = `otp-attempts:${email}`;
+        const redisKey = `otp:${email}`;
 
-        if(!otpDocument) {
-            throw new ApiError(400, "OTP not found for the provided email", ["otp"]);
+
+        const attempts = await redis.get(attemptsKey);
+    
+        if (attempts && parseInt(attempts) >= 3) {
+            await redis.del(redisKey); // Delete the OTP from Redis after 3 failed attempts
+            return res.status(429).json(
+                new ApiResponse(429, "Too many verification attempts. Please try again later.", { email })
+            );
         }
 
-        if(otpDocument.otp !== otp) {
-            throw new ApiError(400, "Invalid OTP", ["otp"]);
+        const hashedOTP = await redis.get(redisKey);
+
+        if (!hashedOTP) {
+            throw new ApiError(400, "OTP has expired or is invalid", ["otp"]);
         }
 
+        const providedHashedOTP = crypto.createHash("sha256").update(otp).digest("hex");
+
+        if(hashedOTP !== providedHashedOTP) {
+            const newAttempts = await redis.incr(attemptsKey);
+
+            if(newAttempts === 1) {
+                await redis.expire(attemptsKey, 300); // Set expiration for attempts key to 5 minutes
+            }
+
+            const remainingAttempts = 3 - newAttempts;
+
+            return res.status(400).json(
+                new ApiResponse(400, `Invalid OTP. You have ${remainingAttempts} attempts left.`, { email })
+            );
+        }
+
+        await redis.del(redisKey); // Delete the OTP from Redis after successful verification
+
+        
+        // Update the user's verified status in the database
         const user = await User.findOneAndUpdate(
             { email },
             { verified: true },
             { returnDocument: "after" }
         ).select("-password -refreshToken"); // Exclude sensitive fields
 
-        if(!user) {
+        if (!user) {
             throw new ApiError(404, "User not found", ["user"]);
         }
 
