@@ -229,13 +229,13 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
 })
 
 const resetPasswordUsingOldPassword = asyncHandler(async (req, res) => {
-    const { oldPassword, newPassword } = req.body;
+    const { email, oldPassword, newPassword } = req.body;
 
     if (!oldPassword || !newPassword) {
         throw new ApiError(400, "Old password and new password are required", ["oldPassword", "newPassword"]);
     }
 
-    const user = await User.findById(req.user?._id);
+    const user = await User.findOne({ email : email.toLowerCase() });
 
     if (!user) {
         throw new ApiError(404, "User not found", ["userId"]);
@@ -248,7 +248,7 @@ const resetPasswordUsingOldPassword = asyncHandler(async (req, res) => {
     }
 
     user.password = newPassword;
-    await user.save(); //here when we saving user data the pre save hook will be called and the password will be hashed before saving to the database
+    await user.save(); //here when saving the user data, the pre save hook will be called and the password will be hashed before saving to the database
 
     return res.status(200).json(
         new ApiResponse(200, "Password changed successfully", {})
@@ -590,7 +590,7 @@ export {
     loginUser,
     logoutUser,
     refreshAccessToken,
-    resetPasswordEmail,
+    resetPasswordEmailGeneration,
     resetPasswordUsingOTP,
     resetPasswordUsingOldPassword,
     getCurrentUser,
