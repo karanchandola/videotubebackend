@@ -6,11 +6,9 @@ import { deleteFileFromCloudinary, uploadFileOnCloudinary } from "../utils/coudi
 import Jwt from "jsonwebtoken";
 import crypto from "crypto";
 import { sendEmail } from "./userverification.controller.js";
-import { OTP } from "../models/otp.models.js";
+import redis from "../config/redis.js";
 import mongoose from "mongoose";
-import Redis from "ioredis";
 
-const redis = new Redis();
 
 const generateAccessandRefreshTokens = async (userId) => {
     const user = await User.findById(userId);

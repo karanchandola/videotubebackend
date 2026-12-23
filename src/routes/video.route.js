@@ -6,7 +6,7 @@ import { deleteVideo, getVideoById, getVideos, getVideosByChannelId, getVideosBy
 const router = Router();
 
 
-router.route("/:videoId").get(
+router.route("/getVideoById/:videoId").get(
     getVideoById,
 ) 
 // this is the route to get a video by its id, it is not a secured route because anyone can watch a video

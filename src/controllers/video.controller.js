@@ -115,7 +115,6 @@ const deleteVideo = asyncHandler(async (req, res) => {
 const getVideoById = asyncHandler(async (req, res) => {
     const { videoId } = req.params;
 
-    console.log("Fetching video with ID:", videoId);
 
     if (!videoId) {
         res.status(400);
@@ -269,6 +268,7 @@ const getVideosByOwner = asyncHandler(async (req, res) => {
 
 // here we are using cursur based pagination to fetch videos, so that we can fetch videos in chunks and not all at once, which will be helpful in case of large number of videos
 const getVideos = asyncHandler(async (req, res) => {
+    console.log("Fetching videos with query params:", req.query);
     const limit = parseInt(req.query?.limit) || 10; 
     const { lastId } = req.query; 
 

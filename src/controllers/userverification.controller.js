@@ -6,9 +6,8 @@ import { OTP } from "../models/otp.models.js";
 import { User } from "../models/user.models.js";
 import nodemailer from "nodemailer";
 import crypto from "crypto";
-import Redis from "ioredis";
+import redis from "../config/redis.js";
 
-const redis = new Redis();
 
 // using this later for sending email, but for now we are using nodemailer
 // const sendEmail = async (to, subject, text) => {
