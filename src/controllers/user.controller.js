@@ -167,12 +167,11 @@ const loginUser = asyncHandler(async (req, res) => {
 const logoutUser = asyncHandler(async (req, res) => {
     await User.findByIdAndUpdate(req.user._id, {
         $unset: { refreshToken: 1 },
-    }, { returnDocument: "after" }); // here we are unsetting the refreshToken field from the user document in the database when the user logs out, so that the refresh token is no longer valid and cannot be used to generate new access tokens.
+    }); // here we are unsetting the refreshToken field from the user document in the database when the user logs out, so that the refresh token is no longer valid and cannot be used to generate new access tokens.
 
     const cookieOptions = {
         httpOnly: true,
         secure: true,
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     }
 
     return res
