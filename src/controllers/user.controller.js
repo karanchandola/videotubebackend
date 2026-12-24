@@ -152,6 +152,7 @@ const loginUser = asyncHandler(async (req, res) => {
         httpOnly: true,
         secure: true,
         maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+        sameSite: "None", // for cross-site cookie
     }
 
     return res
@@ -172,6 +173,7 @@ const logoutUser = asyncHandler(async (req, res) => {
     const cookieOptions = {
         httpOnly: true,
         secure: true,
+        sameSite: "None",
     }
 
     return res
@@ -210,6 +212,7 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
             httpOnly: true,
             secure: true,
             maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+            sameSite: "none",
         }
 
         return res
