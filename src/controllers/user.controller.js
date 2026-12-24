@@ -185,48 +185,54 @@ const logoutUser = asyncHandler(async (req, res) => {
         )
 })
 
-const refreshAccessToken = asyncHandler(async (req, res) => {
-    const incomingRefreshToken = req.cookies?.refreshToken || req.body?.refreshToken || req.headers?.authorization?.replace("Bearer ", "");
-
-    if (!incomingRefreshToken) {
-        throw new ApiError(401, "Unauthorized: No refresh token provided");
-    }
-
+//whenever token expires and server return 401 req. invalid token, then from frontend's side it calls this function silently to refresh the access token using the refresh token stored in the cookie or local storage. If the refresh token is valid, it will return a new access token and refresh token, otherwise it will return an error and the user will have to login again.
+const refreshAccessToken = async (req, res) => {
     try {
+        const incomingRefreshToken =
+            req.cookies?.refreshToken ||
+            req.body?.refreshToken ||
+            req.headers?.authorization?.replace("Bearer ", "");
+
+        if (!incomingRefreshToken) {
+            throw new ApiError(401, "Unauthorized: No refresh token provided");
+        }
+
 
         const decodedToken = Jwt.verify(incomingRefreshToken, process.env.REFRESH_TOKEN_SECRET);
 
-        const user = await User.findById(decodedToken?._id);
+        const user = await User.findById(decodedToken?._id).select("+refreshToken");
 
         if (!user) {
             throw new ApiError(401, "Unauthorized: Invalid refresh token");
         }
 
+        // Reuse detection: invalidate stored token if mismatch occurs
         if (incomingRefreshToken !== user.refreshToken) {
-            throw new ApiError(401, "Unauthorized: Refresh token is expired or does not match");
+            user.refreshToken = undefined;
+            await user.save(); //{ validateBeforeSave: false } adding it later if saving cause any error.
+
+            throw new ApiError(401, "Unauthorized: Refresh token reuse detected");
         }
 
         const { accessToken, refreshToken } = await generateAccessandRefreshTokens(user._id);
 
+        const isProduction = process.env.NODE_ENV === "production";
         const cookieOptions = {
             httpOnly: true,
-            secure: true,
-            maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-            sameSite: "none",
-        }
+            secure: isProduction,
+            sameSite: isProduction ? "none" : "lax",
+        };
 
         return res
             .status(200)
-            .cookie("accessToken", accessToken, cookieOptions)
-            .cookie("refreshToken", refreshToken, cookieOptions)
-            .json(
-                new ApiResponse(200, "Access token refreshed successfully", { accessToken, refreshToken })
-            )
+            .cookie("accessToken", accessToken, { ...cookieOptions, maxAge: 15 * 60 * 1000 }) // 15mins only
+            .cookie("refreshToken", refreshToken, { ...cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 }) // 7 days
+            .json(new ApiResponse(200, "Access token refreshed successfully", {}));
     } catch (error) {
-        throw new ApiError(401, "Unauthorized", error?.message || ["Invalid or expired refresh token"]);
+        if (error instanceof ApiError) throw error;
+        throw new ApiError(401, error?.message || "Invalid or expired refresh token");
     }
-
-})
+}
 
 const resetPasswordUsingOldPassword = asyncHandler(async (req, res) => {
     const { email, oldPassword, newPassword } = req.body;
@@ -235,7 +241,7 @@ const resetPasswordUsingOldPassword = asyncHandler(async (req, res) => {
         throw new ApiError(400, "Old password and new password are required", ["oldPassword", "newPassword"]);
     }
 
-    const user = await User.findOne({ email : email.toLowerCase() });
+    const user = await User.findOne({ email: email.toLowerCase() });
 
     if (!user) {
         throw new ApiError(404, "User not found", ["userId"]);
