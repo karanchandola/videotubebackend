@@ -1,21 +1,9 @@
 import { Router } from "express";
-import { registerUser, logoutUser, loginUser, refreshAccessToken, getCurrentUser, updateUserAvatar, updateUserCoverImage, resetPasswordUsingOldPassword, resetPasswordUsingOTP, getUserChannelProfile, deleteUserAccount, getWatchHistory, resetPasswordEmailGeneration } from "../controllers/user.controller.js";
+import {getCurrentUser, updateUserAvatar, updateUserCoverImage, resetPasswordUsingOldPassword, resetPasswordUsingOTP, getUserChannelProfile, deleteUserAccount, getWatchHistory, resetPasswordEmailGeneration } from "../controllers/user.controller.js";
 import { upload } from "../middlewares/multer.middleware.js";
 import { verifyJWT } from "../middlewares/auth.middleware.js";
-import { sendVerificationEmail, verifyUser } from "../controllers/userverification.controller.js";
  
 const router = Router();
-
-
-router.route("/register").post(
-    upload.fields([
-        { name: "avatar", maxCount: 1},
-        { name: "coverImage", maxCount: 1}
-    ]),
-    registerUser
-);
-
-router.route("/login").post( loginUser );
 
 router.route("/sendresetPasswordEmail").post(
     resetPasswordEmailGeneration,
@@ -30,28 +18,8 @@ router.route("/resetPassword").post(
 )
 
 // secured routes
-
-router.route("/sendVerficationEmail").post(
-    verifyJWT,
-    sendVerificationEmail,
-)
-
-router.route("/verify").post(
-    verifyJWT,
-    verifyUser,
-)
-
-router.route("/logout").post(
-    verifyJWT,
-    logoutUser,
-);
-
-router.route("/refreshToken").post(
-    refreshAccessToken,
-)
-
  
-router.route("/getCurrentUser").get(
+router.route("/current-user").get(
     verifyJWT, 
     getCurrentUser,
 )
